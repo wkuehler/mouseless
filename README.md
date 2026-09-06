@@ -125,8 +125,9 @@ what this one does:
   your config files.
 - Reads and writes exactly one file it owns, `~/.config/omarchy/mouseless.json`,
   and only when you change a setting or hand-edit it.
-- Makes no network requests and installs no packages. No sudo or pkexec is
-  required. It starts no daemons or background processes.
+- Makes no network requests and installs no packages.
+- No sudo or pkexec is required.
+- Starts no daemons or background processes.
 
 How those calls are bounded:
 
