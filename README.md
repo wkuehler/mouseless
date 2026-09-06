@@ -113,21 +113,36 @@ omarchy-shell shell hide wkuehler.mouseless
 Omarchy plugins run unsandboxed inside the shell process, so here is exactly
 what this one does:
 
-- Runs `hyprctl cursorpos` when the overlay opens, to start the arrow
-  highlight under the pointer (only when that setting is on).
-- On a click, move, or scroll request runs `hyprctl dispatch` to warp the
-  pointer and `wlrctl pointer move` / `click` / `scroll` to nudge, click, and
-  scroll. Nothing runs until you press a final key.
-- On entering scroll mode runs `hyprctl eval` once to define the
+- Runs `/usr/bin/hyprctl cursorpos` when the overlay opens, to start the
+  arrow highlight under the pointer (only when that setting is on).
+- On a click, move, or scroll request runs `/usr/bin/hyprctl dispatch` to
+  warp the pointer and `/usr/bin/wlrctl pointer move` / `click` / `scroll` to
+  nudge, click, and scroll. Nothing runs until you press a final key.
+- On entering scroll mode runs `/usr/bin/hyprctl eval` once to define the
   `mouseless-scroll` submap, then `hyprctl dispatch` to enter it. The submap
-  binds only run `wlrctl` and `hl.dsp.submap("reset")`. It lives in
+  binds only run `/usr/bin/wlrctl` and `hl.dsp.submap("reset")`. It lives in
   Hyprland's memory until the next Hyprland restart and is never written to
   your config files.
 - Reads and writes exactly one file it owns, `~/.config/omarchy/mouseless.json`,
   and only when you change a setting or hand-edit it.
-- Makes no network requests, installs no packages, needs no sudo or pkexec,
-  and starts no daemons or background processes. Every child process it runs
-  exits within a fraction of a second.
+- Makes no network requests and installs no packages. No sudo or pkexec is
+  required. It starts no daemons or background processes.
+
+How those calls are bounded:
+
+- Executables are named by absolute path. Every argument is either a constant
+  string or an integer computed from the grid geometry; no setting, file
+  content, or key text is ever interpolated into a command. The submap Lua is
+  a constant built from a fixed bind table and is passed to `sh` as a
+  positional argument, not spliced into the shell string.
+- Each of the three child processes (cursor position, click, scroll mode) is a
+  single instance with a 5-second watchdog that kills it. Their output is not
+  collected, except `cursorpos`, where only the first line is read and only
+  its first 64 bytes are parsed. Unloading the plugin stops every process and
+  timer.
+- The settings file is capped at 64 KiB and every value is checked against an
+  allowlist; anything else falls back to the defaults. All on-screen text is
+  rendered as plain text.
 
 Two Hyprland behaviours shape the design and are worth knowing:
 

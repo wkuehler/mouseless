@@ -1,3 +1,4 @@
+pragma ComponentBehavior: Bound
 import Quickshell
 import Quickshell.Hyprland
 import Quickshell.Io
@@ -84,9 +85,17 @@ Item {
     onLoadFailed: root.settings = HintModel.defaultSettings()
   }
 
+  // The config file is the only input the plugin reads from disk. Anything
+  // oversized or malformed collapses to the defaults.
+  readonly property int maxSettingsBytes: 65536
+
   function applySettings(raw) {
     var obj = null
-    try { obj = JSON.parse(raw) } catch (e) { console.warn("mouseless: bad config, using defaults:", e) }
+    if (typeof raw !== "string" || raw.length > root.maxSettingsBytes) {
+      console.warn("mouseless: config too large, using defaults")
+    } else {
+      try { obj = JSON.parse(raw) } catch (e) { console.warn("mouseless: bad config, using defaults:", e) }
+    }
     root.settings = HintModel.sanitizeSettings(obj)
     root.resetSelection()
   }
@@ -141,17 +150,31 @@ Item {
   }
 
   // ---- arrow highlight ----
+  // Every child process below runs a fixed executable by absolute path with
+  // constant or integer-only arguments, is the only instance of its kind at
+  // a time, and is killed by a watchdog if it outlives its deadline.
+  readonly property string hyprctlBin: "/usr/bin/hyprctl"
+  readonly property string wlrctlBin: "/usr/bin/wlrctl"
+  readonly property string shBin: "/usr/bin/sh"
+  readonly property int childDeadlineMs: 5000
+
   Process {
     id: cursorProc
-    command: ["hyprctl", "cursorpos"]
-    stdout: StdioCollector {
-      onStreamFinished: {
-        var m = /(-?\d+),\s*(-?\d+)/.exec(text)
+    command: [root.hyprctlBin, "cursorpos"]
+    onStarted: cursorWatchdog.restart()
+    // Only the first line is read, and only its first 64 bytes are parsed.
+    stdout: SplitParser {
+      onRead: function(line) {
+        if (!cursorProc.running) return
+        var m = /^\s*(-?\d{1,6}),\s*(-?\d{1,6})/.exec(String(line).slice(0, 64))
         if (m) root.placeCursor(parseInt(m[1], 10), parseInt(m[2], 10))
         else root.centreCursor()
+        cursorProc.running = false
       }
     }
+    onExited: cursorWatchdog.stop()
   }
+  Timer { id: cursorWatchdog; interval: root.childDeadlineMs; onTriggered: { cursorProc.running = false; root.centreCursor() } }
 
   function placeCursor(x, y) {
     var screens = Quickshell.screens
@@ -214,18 +237,53 @@ Item {
   }
 
   function clickCommand(button) {
-    if (button === "none") return "true"
-    if (button === "double") return "wlrctl pointer click left && wlrctl pointer click left"
-    return "wlrctl pointer click " + button
+    var w = root.wlrctlBin
+    if (button === "double") return w + " pointer click left && " + w + " pointer click left"
+    if (button === "right" || button === "middle") return w + " pointer click " + button
+    if (button === "left") return w + " pointer click left"
+    return "true"   // "none": move only
   }
 
   // Warp with the Hyprland dispatcher, then nudge one pixel out and back
   // through the virtual pointer: the warp alone does not update pointer
   // focus, so scroll events would otherwise go nowhere.
   function moveCommand(x, y) {
-    return "hyprctl dispatch 'hl.dsp.cursor.move({x=" + x + ",y=" + y + "})' >/dev/null"
-      + " && wlrctl pointer move 1 0 && wlrctl pointer move -1 0"
+    x = Math.round(Number(x)); y = Math.round(Number(y))
+    if (!isFinite(x) || !isFinite(y)) return "false"
+    return root.hyprctlBin + " dispatch 'hl.dsp.cursor.move({x=" + x + ",y=" + y + "})' >/dev/null"
+      + " && " + root.wlrctlBin + " pointer move 1 0 && " + root.wlrctlBin + " pointer move -1 0"
   }
+
+  // Move the pointer, drop the overlay, then click once the compositor has
+  // unmapped the layer surface so the click reaches the window underneath.
+  function act(x, y, button) {
+    if (clickProc.running || clickTimer.running) return   // one action at a time
+    root.target = { x: x, y: y, button: button }
+    clickTimer.button = button
+    clickTimer.x = x
+    clickTimer.y = y
+    root.dismiss()
+    clickTimer.restart()
+  }
+
+  Timer {
+    id: clickTimer
+    property string button: "left"
+    property int x: 0
+    property int y: 0
+    interval: 60
+    onTriggered: {
+      clickProc.command = [root.shBin, "-c", root.moveCommand(x, y) + " && " + root.clickCommand(button)]
+      clickProc.running = true
+    }
+  }
+
+  Process {
+    id: clickProc
+    onStarted: clickWatchdog.restart()
+    onExited: function(code) { clickWatchdog.stop(); if (code !== 0) console.warn("mouseless click exited", code) }
+  }
+  Timer { id: clickWatchdog; interval: root.childDeadlineMs; onTriggered: clickProc.running = false }
 
   // Panel-local centre of whatever is currently selected: the highlighted
   // coarse cell, the fine subcell, or the third-level cell.
@@ -248,23 +306,28 @@ Item {
     return { x: Math.round(cx + w / 2), y: Math.round(cy + h / 2) }
   }
 
-  // Lua that (re)defines the scroll submap. Idempotent, so it runs on every
-  // entry and survives Hyprland config reloads.
+  // Lua that defines the scroll submap once per Hyprland Lua state. It runs
+  // on every entry so the submap comes back after a Hyprland config reload.
   function submapLua() {
     var st = root.scrollStep
+    var wlrctl = root.wlrctlBin
     var binds = [
-      ["Up", "wlrctl pointer scroll -" + st + " 0"], ["Down", "wlrctl pointer scroll " + st + " 0"],
-      ["Left", "wlrctl pointer scroll 0 -" + st], ["Right", "wlrctl pointer scroll 0 " + st],
-      ["k", "wlrctl pointer scroll -" + st + " 0"], ["j", "wlrctl pointer scroll " + st + " 0"],
-      ["h", "wlrctl pointer scroll 0 -" + st], ["l", "wlrctl pointer scroll 0 " + st],
-      ["SHIFT + Up", "wlrctl pointer scroll -" + st * 4 + " 0"], ["SHIFT + Down", "wlrctl pointer scroll " + st * 4 + " 0"],
-      ["SHIFT + Left", "wlrctl pointer scroll 0 -" + st * 4], ["SHIFT + Right", "wlrctl pointer scroll 0 " + st * 4],
-      ["SHIFT + k", "wlrctl pointer scroll -" + st * 4 + " 0"], ["SHIFT + j", "wlrctl pointer scroll " + st * 4 + " 0"],
-      ["Prior", "wlrctl pointer scroll -" + st * 20 + " 0"], ["Next", "wlrctl pointer scroll " + st * 20 + " 0"],
-      ["Return", "wlrctl pointer click left"], ["SHIFT + Return", "wlrctl pointer click right"],
-      ["CTRL + Return", "wlrctl pointer click middle"]
+      ["Up", wlrctl + " pointer scroll -" + st + " 0"], ["Down", wlrctl + " pointer scroll " + st + " 0"],
+      ["Left", wlrctl + " pointer scroll 0 -" + st], ["Right", wlrctl + " pointer scroll 0 " + st],
+      ["k", wlrctl + " pointer scroll -" + st + " 0"], ["j", wlrctl + " pointer scroll " + st + " 0"],
+      ["h", wlrctl + " pointer scroll 0 -" + st], ["l", wlrctl + " pointer scroll 0 " + st],
+      ["SHIFT + Up", wlrctl + " pointer scroll -" + st * 4 + " 0"], ["SHIFT + Down", wlrctl + " pointer scroll " + st * 4 + " 0"],
+      ["SHIFT + Left", wlrctl + " pointer scroll 0 -" + st * 4], ["SHIFT + Right", wlrctl + " pointer scroll 0 " + st * 4],
+      ["SHIFT + k", wlrctl + " pointer scroll -" + st * 4 + " 0"], ["SHIFT + j", wlrctl + " pointer scroll " + st * 4 + " 0"],
+      ["Prior", wlrctl + " pointer scroll -" + st * 20 + " 0"], ["Next", wlrctl + " pointer scroll " + st * 20 + " 0"],
+      ["Return", wlrctl + " pointer click left"], ["SHIFT + Return", wlrctl + " pointer click right"],
+      ["CTRL + Return", wlrctl + " pointer click middle"]
     ]
-    var lua = 'hl.define_submap("' + root.submapName + '", function()\n'
+    // Guarded by a Lua global so repeated entries do not stack duplicate
+    // binds. A Hyprland config reload clears both the global and the binds.
+    var lua = 'if _G.mouseless_scroll_defined then return end\n'
+      + '_G.mouseless_scroll_defined = true\n'
+      + 'hl.define_submap("' + root.submapName + '", function()\n'
     for (var i = 0; i < binds.length; i++)
       lua += '  hl.bind("' + binds[i][0] + '", hl.dsp.exec_cmd("' + binds[i][1] + '"), { repeating = true })\n'
     lua += '  hl.bind("Escape", hl.dsp.submap("reset"))\n'
@@ -277,9 +340,13 @@ Item {
   function enterScrollMode(panel) {
     var p = root.currentPoint(panel)
     if (!p) return
-    scrollProc.command = ["sh", "-c",
+    if (scrollProc.running) return
+    // The Lua travels as a positional argument, never interpolated into the
+    // shell string.
+    scrollProc.command = [root.shBin, "-c",
       root.moveCommand(panel.screen.x + p.x, panel.screen.y + p.y)
-      + " && hyprctl eval \"$1\" >/dev/null && hyprctl dispatch 'hl.dsp.submap(\"" + root.submapName + "\")' >/dev/null",
+      + " && " + root.hyprctlBin + " eval \"$1\" >/dev/null"
+      + " && " + root.hyprctlBin + " dispatch 'hl.dsp.submap(\"" + root.submapName + "\")' >/dev/null",
       "mouseless", root.submapLua()]
     scrollProc.running = true
     root.dismiss()
@@ -287,10 +354,16 @@ Item {
 
   Process {
     id: scrollProc
-    stderr: StdioCollector {
-      onStreamFinished: if (text.trim() !== "") console.warn("mouseless scroll:", text.trim())
-    }
-    onExited: function(code) { if (code !== 0) console.warn("mouseless scroll mode exited", code) }
+    onStarted: scrollWatchdog.restart()
+    onExited: function(code) { scrollWatchdog.stop(); if (code !== 0) console.warn("mouseless scroll mode exited", code) }
+  }
+  Timer { id: scrollWatchdog; interval: root.childDeadlineMs; onTriggered: scrollProc.running = false }
+
+  Component.onDestruction: {
+    cursorProc.running = false
+    clickProc.running = false
+    scrollProc.running = false
+    cursorWatchdog.stop(); clickWatchdog.stop(); scrollWatchdog.stop(); clickTimer.stop()
   }
 
   // Mirror Hyprland's submap so the pill shows exactly while scrolling.
@@ -300,6 +373,26 @@ Item {
       if (!event || String(event.name) !== "submap") return
       root.scrollMode = String(event.data || "") === root.submapName
     }
+  }
+
+  // ---- keys ----
+  // Settings card: one key per setting. Returns true when handled.
+  function handleSettingsKey(event) {
+    var text = event.text || ""
+    if (event.key === Qt.Key_Escape || text === "?") { root.settingsOpen = false; return true }
+    if (text === "+" || text === "=") { root.updateSetting("cell", root.cell + 8); return true }
+    if (text === "-" || text === "_") { root.updateSetting("cell", root.cell - 8); return true }
+    switch (text) {
+      case "1": root.updateSetting("labels", root.labelSet === "alphabet" ? "homerow" : "alphabet"); return true
+      case "2": root.updateSetting("finePass", !root.finePass); return true
+      case "3": root.updateSetting("fineRows", root.fineRows === 3 ? 2 : 3); return true
+      case "4": root.updateSetting("dim", HintModel.cycle(HintModel.DIM_STEPS, root.dim)); return true
+      case "5": root.updateSetting("statusBar", !root.statusBar); return true
+      case "6": root.updateSetting("startAtPointer", !root.startAtPointer); return true
+      case "7": root.updateSetting("thirdLevel", !root.thirdLevel); return true
+      case "0": root.resetSettings(); return true
+    }
+    return true   // swallow everything else while the card is open
   }
 
   // One handler for every screen's window; only the focused one fires.
@@ -392,6 +485,7 @@ Item {
           id: pill
           anchors.centerIn: parent
           font.family: root.fontFamily
+              textFormat: Text.PlainText
           font.pixelSize: Style.font.body
           color: root.labelText
           text: "Scroll: arrows or hjkl, Shift = faster, PgUp/PgDn = page   Enter = click (Shift right, Ctrl middle)   Esc/Space/Tab = done"
@@ -526,6 +620,7 @@ Item {
               id: labelText
               anchors.centerIn: parent
               font.family: root.fontFamily
+              textFormat: Text.PlainText
               font.pixelSize: panel.labelPx
               font.bold: true
               color: root.labelText
@@ -562,6 +657,7 @@ Item {
                 visible: !(sub.picked && root.thirdLevel)
                 anchors.centerIn: parent
                 font.family: root.fontFamily
+              textFormat: Text.PlainText
                 font.pixelSize: panel.finePx
                 font.bold: true
                 color: root.matchText
@@ -607,6 +703,7 @@ Item {
           id: status
           anchors.centerIn: parent
           font.family: root.fontFamily
+              textFormat: Text.PlainText
           font.pixelSize: Style.font.body
           color: root.labelText
           text: {
@@ -638,11 +735,11 @@ Item {
           spacing: Style.spacing.sm
 
           Text {
-            font.family: root.fontFamily; font.pixelSize: Style.font.heading; font.bold: true
+            font.family: root.fontFamily; textFormat: Text.PlainText; font.pixelSize: Style.font.heading; font.bold: true
             color: root.matchText; text: "Mouseless settings"
           }
           Text {
-            font.family: root.fontFamily; font.pixelSize: Style.font.bodySmall; color: root.labelText
+            font.family: root.fontFamily; textFormat: Text.PlainText; font.pixelSize: Style.font.bodySmall; color: root.labelText
             opacity: 0.7; text: root.settingsPath
           }
           Item { width: 1; height: Style.spacing.sm }
@@ -668,18 +765,18 @@ Item {
                 border.width: 1; border.color: root.matchText
                 Text {
                   id: keyText; anchors.centerIn: parent
-                  font.family: root.fontFamily; font.pixelSize: Style.font.body; font.bold: true
+                  font.family: root.fontFamily; textFormat: Text.PlainText; font.pixelSize: Style.font.body; font.bold: true
                   color: root.matchText; text: modelData.key
                 }
               }
               Text {
                 width: Style.space(180); anchors.verticalCenter: parent.verticalCenter
-                font.family: root.fontFamily; font.pixelSize: Style.font.body; color: root.labelText
+                font.family: root.fontFamily; textFormat: Text.PlainText; font.pixelSize: Style.font.body; color: root.labelText
                 text: modelData.name
               }
               Text {
                 anchors.verticalCenter: parent.verticalCenter
-                font.family: root.fontFamily; font.pixelSize: Style.font.body; color: root.labelText
+                font.family: root.fontFamily; textFormat: Text.PlainText; font.pixelSize: Style.font.body; color: root.labelText
                 opacity: 0.8; text: modelData.value
               }
             }
@@ -687,7 +784,7 @@ Item {
 
           Item { width: 1; height: Style.spacing.sm }
           Text {
-            font.family: root.fontFamily; font.pixelSize: Style.font.bodySmall; color: root.labelText
+            font.family: root.fontFamily; textFormat: Text.PlainText; font.pixelSize: Style.font.bodySmall; color: root.labelText
             opacity: 0.7; text: "Changes save immediately.  ? or Esc closes this card."
           }
         }

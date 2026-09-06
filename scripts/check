@@ -11,9 +11,10 @@ if command -v node >/dev/null && ls tests/*.test.js >/dev/null 2>&1; then
   for t in tests/*.test.js; do node "$t"; done
 fi
 
-if command -v qmllint >/dev/null; then
+QMLLINT=$(command -v qmllint || ls /usr/lib/qt6/bin/qmllint 2>/dev/null || true)
+if [ -n "$QMLLINT" ]; then
   echo "== qmllint"
-  qmllint -I "${OMARCHY_PATH:-/usr/share/omarchy}/shell" Mouseless.qml
+  "$QMLLINT" -I "${OMARCHY_PATH:-/usr/share/omarchy}/shell" Mouseless.qml
 else
   echo "== qmllint not found, skipping (it ships with the qt6-declarative package)"
 fi
