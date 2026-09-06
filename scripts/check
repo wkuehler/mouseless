@@ -1,0 +1,20 @@
+#!/usr/bin/env bash
+# Checks a contributor can run without a display.
+set -euo pipefail
+cd "$(dirname "$0")/.."
+
+echo "== omarchy plugin validate"
+omarchy plugin validate .
+
+if command -v node >/dev/null && ls tests/*.test.js >/dev/null 2>&1; then
+  echo "== node tests"
+  for t in tests/*.test.js; do node "$t"; done
+fi
+
+if command -v qmllint >/dev/null; then
+  echo "== qmllint"
+  qmllint -I "${OMARCHY_PATH:-/usr/share/omarchy}/shell" Mouseless.qml
+else
+  echo "== qmllint not found, skipping"
+fi
+echo "ok"
