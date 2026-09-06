@@ -19,6 +19,19 @@ Written 2026-09-05. Goal: a keyboard-driven pointer overlay for Omarchy that doe
 
 `wtype` is installed but is keyboard-only. It cannot click.
 
+## Progress
+
+- 2026-09-05: hint grid overlay renders on SUPER+M (`omarchy-shell shell toggle wkuehler.mouseless`).
+  Two-pass hint decided on: 26x26 row-major labels, then a magnified keyboard-shaped
+  5x3 fine block inside the chosen cell. No pointer move or click yet.
+- 2026-09-05 (later): clicks via `wlrctl` (AUR), arrow-key navigation, settings card with
+  `~/.config/omarchy/mouseless.json`, optional third level (4x3), Alt double click, Space
+  move-only, Tab scroll mode via a runtime-defined Hyprland submap. Findings that changed
+  the plan: `hl.dsp.cursor.move` works from a `Process`; Hyprland forces pointer focus to
+  any exclusive-keyboard layer surface, so clicks happen after the overlay closes and
+  scrolling needs the submap; `wlrctl pointer scroll` only lands after a virtual motion
+  event, so every warp is followed by a one-pixel nudge.
+
 ## Phases
 
 ### Phase 1: skeleton and normal mode
