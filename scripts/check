@@ -15,6 +15,6 @@ if command -v qmllint >/dev/null; then
   echo "== qmllint"
   qmllint -I "${OMARCHY_PATH:-/usr/share/omarchy}/shell" Mouseless.qml
 else
-  echo "== qmllint not found, skipping"
+  echo "== qmllint not found, skipping (it ships with the qt6-declarative package)"
 fi
 echo "ok"

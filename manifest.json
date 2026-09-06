@@ -2,11 +2,15 @@
   "schemaVersion": 1,
   "id": "wkuehler.mouseless",
   "name": "Mouseless",
-  "version": "0.0.1",
+  "version": "0.1.0",
   "author": "Bill Kuehler",
   "license": "MIT",
-  "description": "Keyboard-driven mouse pointer overlay: hint, grid, and normal modes, in the style of warpd.",
-  "kinds": ["overlay"],
+  "description": "Keyboard-driven mouse pointer: type a short label to warp the pointer and click, with right, middle, and double click, move-only, and a scroll mode.",
+  "kinds": [
+    "overlay"
+  ],
   "keepLoaded": true,
-  "entryPoints": { "overlay": "Mouseless.qml" }
+  "entryPoints": {
+    "overlay": "Mouseless.qml"
+  }
 }
