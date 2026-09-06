@@ -1,16 +1,29 @@
 # Mouseless
 
-A keyboard-driven mouse pointer for [Omarchy](https://omarchy.org). Press a
-key, type a short label, and the pointer jumps there and clicks. It does what
-[warpd](https://github.com/rvaiya/warpd) does, as a native overlay plugin for
-the Omarchy shell.
+Your hands are on the home row. The button you want is on the far side of the
+screen. Between the two sits a mouse, and reaching for it is the slowest thing
+you will do this minute.
+
+Mouseless is a keyboard-driven pointer for [Omarchy](https://omarchy.org).
+Press a key, the screen fills with labels, you type three letters, and the
+pointer lands on a 15x14px target and clicks. That is close-button precision
+in fewer keystrokes than it takes to find where the cursor wandered off to.
+It does what [warpd](https://github.com/rvaiya/warpd) does, as a native
+overlay plugin for the Omarchy shell.
 
 ![Mouseless hint grid over a terminal](preview.png)
 
-Three keys reach a 15x14px target on a 1920x1080 screen: two letters pick a
-cell from a 26x26 grid, then one letter from a keyboard-shaped block picks the
-exact spot inside it. Arrow keys, double click, right and middle click,
+Under the hood: two letters pick a cell from a 26x26 grid on a 1920x1080
+screen, then one letter from a keyboard-shaped block picks the exact spot
+inside it. Arrow keys, double click, right and middle click,
 move-without-click, and a scroll mode are all one modifier or one key away.
+
+Full disclosure: this idea is not new, and the section below points you at
+the alternatives. Mouseless started as an excuse to learn Quickshell and see
+how far an Omarchy plugin could go, and it was mostly vibe coded with an AI
+pair. The security section further down exists because of that: every shell
+call was reviewed by hand and is spelled out there. If it also turns out to
+be the pointer you reach for every day, even better.
 
 ## How it compares
 
