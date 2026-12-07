@@ -72,6 +72,11 @@ move within the block, and Enter picks the subcell. Letters and arrows mix
 freely. Backspace steps back one level, `+` and `-` resize the grid, and Esc
 closes without doing anything.
 
+The overlay opens on the screen under the pointer (or on the focused monitor
+when setting 6 is off), so on multiple monitors only one screen shows labels
+and a label can only hit one target. Hint letters follow key positions: with a
+Russian layout active, the same physical keys pick the same hints.
+
 **Act on it.** The final key or Enter does the action:
 
 | Modifier | Action |
