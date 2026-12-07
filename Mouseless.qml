@@ -23,6 +23,10 @@ Item {
   property var manifest: null
 
   property bool opened: false
+  // The one screen the overlay opens on: the screen under the pointer when it
+  // opens there, otherwise Hyprland's focused monitor. Every other screen's
+  // panel stays hidden and inert, so one label can only match one target.
+  property var activeScreen: null
   property string mode: "hint"
   property bool settingsOpen: false
   // Scroll mode lives in a Hyprland submap: the overlay closes (an exclusive
@@ -129,6 +133,7 @@ Item {
     if (payload.mode) root.mode = String(payload.mode)
     root.resetSelection()
     root.settingsOpen = false
+    root.activeScreen = root.focusedScreen()
     root.opened = true
     if (root.startAtPointer) cursorProc.running = true
     else root.centreCursor()
@@ -177,20 +182,28 @@ Item {
   Timer { id: cursorWatchdog; interval: root.childDeadlineMs; onTriggered: { cursorProc.running = false; root.centreCursor() } }
 
   function placeCursor(x, y) {
+    var sc = HintModel.screenAt(Quickshell.screens, x, y)
+    if (!sc) { root.centreCursor(); return }
+    root.activeScreen = sc
+    var g = HintModel.layout(sc.width, sc.height, root.cell, root.rowChars, root.colChars)
+    root.cursorCol = Math.floor((x - sc.x) / g.cellW)
+    root.cursorRow = Math.floor((y - sc.y) / g.cellH)
+  }
+
+  // Hyprland's focused monitor as a Quickshell screen, with the first screen
+  // as the fallback before the IPC has answered.
+  function focusedScreen() {
+    var fm = Hyprland.focusedMonitor
     var screens = Quickshell.screens
-    for (var i = 0; i < screens.length; i++) {
-      var sc = screens[i]
-      if (x < sc.x || y < sc.y || x >= sc.x + sc.width || y >= sc.y + sc.height) continue
-      var g = HintModel.layout(sc.width, sc.height, root.cell, root.rowChars, root.colChars)
-      root.cursorCol = Math.floor((x - sc.x) / g.cellW)
-      root.cursorRow = Math.floor((y - sc.y) / g.cellH)
-      return
+    if (fm) {
+      for (var i = 0; i < screens.length; i++)
+        if (screens[i].name === fm.name) return screens[i]
     }
-    root.centreCursor()
+    return screens.length > 0 ? screens[0] : null
   }
 
   function centreCursor() {
-    var sc = Quickshell.screens[0]
+    var sc = root.activeScreen || root.focusedScreen()
     if (!sc) return
     var g = HintModel.layout(sc.width, sc.height, root.cell, root.rowChars, root.colChars)
     root.cursorCol = Math.floor(g.cols / 2)
@@ -221,12 +234,14 @@ Item {
 
   // ---- click ----
   // Letter for a key event, tolerant of Shift (uppercase text) and Ctrl
-  // (control characters in event.text).
+  // (control characters in event.text). A non-Latin layout (Russian) still
+  // presses the physical key under a Latin hint, so the text is mapped back
+  // to that key's Latin position.
   function keyChar(event) {
     if (event.key >= Qt.Key_A && event.key <= Qt.Key_Z)
       return String.fromCharCode(event.key).toLowerCase()
     var text = event.text || ""
-    return text.length === 1 ? text.toLowerCase() : ""
+    return text.length === 1 ? HintModel.latinKey(text.toLowerCase()) : ""
   }
 
   function buttonFor(event) {
@@ -501,7 +516,11 @@ Item {
       id: panel
       property var modelData
       screen: modelData
-      visible: root.opened
+      // Only one panel is live at a time. Hidden panels still evaluate their
+      // bindings, so `panelActive` also gates matching below: otherwise the
+      // same label would fire a click on every monitor.
+      readonly property bool panelActive: root.activeScreen !== null && panel.screen.name === root.activeScreen.name
+      visible: root.opened && panel.panelActive
       anchors { top: true; bottom: true; left: true; right: true }
       color: "transparent"
       WlrLayershell.namespace: "omarchy-mouseless"
@@ -542,9 +561,9 @@ Item {
           readonly property int col: index % panel.grid.cols
           readonly property int row: Math.floor(index / panel.grid.cols)
           readonly property string label: HintModel.label(index, panel.grid.cols, root.rowChars, root.colChars)
-          readonly property bool candidate: root.typed === "" || label.indexOf(root.coarseTyped) === 0
+          readonly property bool candidate: panel.panelActive && (root.typed === "" || label.indexOf(root.coarseTyped) === 0)
           readonly property bool rowPicked: root.typed.length === 1 && candidate
-          readonly property bool matched: root.coarseDone && label === root.coarseTyped
+          readonly property bool matched: panel.panelActive && root.coarseDone && label === root.coarseTyped
           readonly property string thirdKey: matched && root.typed.length >= 3 ? root.typed.charAt(2) : ""
           readonly property int fineIndex: thirdKey ? panel.fine.keys.indexOf(thirdKey) : -1
           readonly property string fourthKey: matched && root.typed.length >= 4 ? root.typed.charAt(3) : ""

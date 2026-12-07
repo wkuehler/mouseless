@@ -17,6 +17,27 @@ function layout(width, height, cell, rowChars, colChars) {
   return { cols: cols, rows: rows, count: cols * rows, cellW: width / cols, cellH: height / rows }
 }
 
+// Screen containing a global point, or null. Screens and the pointer share
+// one global coordinate space.
+function screenAt(screens, x, y) {
+  for (var i = 0; i < screens.length; i++) {
+    var s = screens[i]
+    if (x >= s.x && y >= s.y && x < s.x + s.width && y < s.y + s.height) return s
+  }
+  return null
+}
+
+// Hint labels are always Latin, but the key producing them can be in another
+// layout. These are the standard ЙЦУКЕН letters in keyboard order, paired with
+// the Latin key at the same physical position.
+var CYRILLIC_KEYS = "йцукенгшщзхъфывапролджэячсмитьбюё"
+var LATIN_KEYS = "qwertyuiop[]asdfghjkl;'zxcvbnm,.`"
+
+function latinKey(ch) {
+  var i = CYRILLIC_KEYS.indexOf(ch)
+  return i < 0 ? ch : LATIN_KEYS.charAt(i)
+}
+
 // Fine pass: one coarse cell splits into a keyboard-shaped block of single
 // letter subcells, `rows` deep from the top (q-row, a-row, z-row) and as many
 // columns as keeps the subcells roughly square, at most ten.
@@ -75,7 +96,9 @@ function cycle(list, value) {
 }
 
 if (typeof module !== "undefined") module.exports = {
-  label: label, layout: layout, fineLayout: fineLayout, fineLabel: fineLabel, ultraLayout: ultraLayout, ULTRA_KEYS: ULTRA_KEYS,
+  label: label, layout: layout, screenAt: screenAt, latinKey: latinKey,
+  CYRILLIC_KEYS: CYRILLIC_KEYS, LATIN_KEYS: LATIN_KEYS,
+  fineLayout: fineLayout, fineLabel: fineLabel, ultraLayout: ultraLayout, ULTRA_KEYS: ULTRA_KEYS,
   LABEL_SETS: LABEL_SETS, DIM_STEPS: DIM_STEPS,
   defaultSettings: defaultSettings, sanitizeSettings: sanitizeSettings, cycle: cycle
 }
